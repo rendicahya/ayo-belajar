@@ -23,9 +23,34 @@ export function joinUrl(code) {
   return `${base}#/ikut/${code}`;
 }
 
+// Server relay (TURN) Metered: dipakai hanya kalau jalur langsung diblokir jaringan
+// (mis. Wi-Fi kampus). Kunci ini memang untuk dipakai di sisi browser.
+const TURN_URL = 'https://rendicahya.metered.live/api/v1/turn/credentials?apiKey=ae35938638e5f137cae85b87148ab60722a9';
+const BASE_ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+let icePromise = null;
+
+/** Daftar ICE server (STUN + TURN). Kalau Metered gagal dihubungi, tetap jalan dengan STUN saja. */
+function iceServers() {
+  icePromise ??= (async () => {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 5000);
+      const res = await fetch(TURN_URL, { signal: ctrl.signal });
+      clearTimeout(t);
+      const list = await res.json();
+      if (!res.ok || !Array.isArray(list)) throw new Error('turn');
+      return [...BASE_ICE, ...list];
+    } catch {
+      icePromise = null; // coba lagi lain kali
+      return BASE_ICE;
+    }
+  })();
+  return icePromise;
+}
+
 /** Peer dengan id sendiri (tidak perlu meminta id ke server), tersambung ulang otomatis bila putus dari server. */
-function makePeer(id) {
-  const peer = new Peer(id, { debug: 0 });
+async function makePeer(id) {
+  const peer = new Peer(id, { debug: 0, config: { iceServers: await iceServers() } });
   peer.on('disconnected', () => {
     if (!peer.destroyed) setTimeout(() => !peer.destroyed && peer.disconnected && peer.reconnect(), 1500);
   });
@@ -39,9 +64,12 @@ function makePeer(id) {
 export function openRoom({ onReady, onConn, onError }) {
   let peer;
   let tries = 0;
-  const start = () => {
+  let closed = false;
+  const start = async () => {
     const code = newCode();
-    peer = makePeer(hostId(code));
+    const p = await makePeer(hostId(code));
+    if (closed) return p.destroy();
+    peer = p;
     peer.on('open', () => onReady(code));
     peer.on('connection', (conn) => onConn(conn));
     peer.on('error', (err) => {
@@ -52,7 +80,12 @@ export function openRoom({ onReady, onConn, onError }) {
     });
   };
   start();
-  return { close: () => peer?.destroy() };
+  return {
+    close: () => {
+      closed = true;
+      peer?.destroy();
+    },
+  };
 }
 
 /**
@@ -60,14 +93,14 @@ export function openRoom({ onReady, onConn, onError }) {
  * Menyambung ulang otomatis kalau koneksi putus (mis. layar HP sempat mati).
  */
 export function joinRoom(code, { onOpen, onData, onClose, onError }) {
-  const peer = makePeer(randomId());
+  let peer = null;
   let conn = null;
   let closed = false;
   let retry = null;
   let stuck = null;
 
   const connect = () => {
-    if (closed) return;
+    if (closed || !peer) return;
     const c = (conn = peer.connect(hostId(code), { reliable: true, serialization: 'json' }));
     let opened = false;
     // Room ketemu tapi jalur langsung HP↔laptop tidak terbentuk: biasanya Wi-Fi
@@ -95,14 +128,18 @@ export function joinRoom(code, { onOpen, onData, onClose, onError }) {
     });
   };
 
-  peer.on('open', connect);
-  peer.on('error', (err) => {
-    if (err.type === 'peer-unavailable') {
-      onError('notfound');
-      clearTimeout(retry);
-      retry = setTimeout(connect, 3000); // laptop mungkin sedang memuat ulang
-    } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) onError('network');
-    else if (err.type === 'browser-incompatible') onError('browser');
+  makePeer(randomId()).then((p) => {
+    if (closed) return p.destroy();
+    peer = p;
+    peer.on('open', connect);
+    peer.on('error', (err) => {
+      if (err.type === 'peer-unavailable') {
+        onError('notfound');
+        clearTimeout(retry);
+        retry = setTimeout(connect, 3000); // laptop mungkin sedang memuat ulang
+      } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) onError('network');
+      else if (err.type === 'browser-incompatible') onError('browser');
+    });
   });
 
   return {
@@ -111,7 +148,7 @@ export function joinRoom(code, { onOpen, onData, onClose, onError }) {
       closed = true;
       clearTimeout(retry);
       clearTimeout(stuck);
-      peer.destroy();
+      peer?.destroy();
     },
   };
 }
