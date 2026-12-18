@@ -10,7 +10,9 @@ const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const newCode = (n = 4) => Array.from({ length: n }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 export const cleanCode = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 export const hostId = (code) => PREFIX + code;
-const randomId = () => PREFIX + 'p-' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+/** Batas waktu jalur WebRTC terbentuk setelah room ditemukan. */
+export const CONNECT_TIMEOUT = 12000;
+const randomId =() => PREFIX + 'p-' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
 
 /** Waktu monoton lokal (ms). */
 export const now = () => performance.now();
@@ -62,15 +64,32 @@ export function joinRoom(code, { onOpen, onData, onClose, onError }) {
   let conn = null;
   let closed = false;
   let retry = null;
+  let stuck = null;
 
   const connect = () => {
     if (closed) return;
-    conn = peer.connect(hostId(code), { reliable: true, serialization: 'json' });
-    conn.on('open', () => onOpen());
-    conn.on('data', (d) => onData(d));
-    conn.on('close', () => {
-      if (closed) return;
-      onClose();
+    const c = (conn = peer.connect(hostId(code), { reliable: true, serialization: 'json' }));
+    let opened = false;
+    // Room ketemu tapi jalur langsung HP↔laptop tidak terbentuk: biasanya Wi-Fi
+    // kantor/kampus/publik memblokir koneksi antar perangkat. Laporkan, lalu coba lagi.
+    clearTimeout(stuck);
+    stuck = setTimeout(() => {
+      if (closed || opened || conn !== c) return;
+      onError('blocked');
+      c.close();
+      clearTimeout(retry);
+      retry = setTimeout(connect, 1000);
+    }, CONNECT_TIMEOUT);
+    c.on('open', () => {
+      opened = true;
+      clearTimeout(stuck);
+      onOpen();
+    });
+    c.on('data', (d) => onData(d));
+    c.on('close', () => {
+      if (closed || conn !== c) return;
+      clearTimeout(stuck);
+      if (opened) onClose();
       clearTimeout(retry);
       retry = setTimeout(connect, 2000);
     });
@@ -91,6 +110,7 @@ export function joinRoom(code, { onOpen, onData, onClose, onError }) {
     close: () => {
       closed = true;
       clearTimeout(retry);
+      clearTimeout(stuck);
       peer.destroy();
     },
   };

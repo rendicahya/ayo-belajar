@@ -1,7 +1,7 @@
 <script>
   import { onDestroy } from 'svelte';
   import { SvelteSet, SvelteMap } from 'svelte/reactivity';
-  import { openRoom, joinUrl, keepAwake, now } from '../../lib/bareng/net.js';
+  import { openRoom, joinUrl, keepAwake, now, CONNECT_TIMEOUT } from '../../lib/bareng/net.js';
   import { TOPICS } from '../../lib/bareng/topics.js';
   import { TILT_TOPICS } from '../../lib/bareng/tilt.js';
   import { pick } from '../../lib/generate.js';
@@ -15,6 +15,7 @@
   // ---------- room & pemain ----------
   let code = $state(null);
   let error = $state('');
+  let blocked = $state(false);
   /** @type {{pid:string,name:string,avatar:string,stars:number,online:boolean,delay:number}[]} */
   let players = $state([]);
   const conns = new Map(); // pid → koneksi PeerJS
@@ -36,6 +37,12 @@
 
   function onConn(conn) {
     let pid = null;
+    // HP menemukan room, tapi jalur langsung tidak terbentuk → jaringan memblokir antar perangkat
+    const stuck = setTimeout(() => !conn.open && (blocked = true), CONNECT_TIMEOUT);
+    conn.on('open', () => {
+      clearTimeout(stuck);
+      blocked = false;
+    });
     conn.on('data', (d) => {
       if (!d || typeof d !== 'object') return;
       if (d.t === 'ping') return conn.open && conn.send({ t: 'pong', c: d.c, h: now() });
@@ -375,6 +382,13 @@
       {:else}
         <p class="wait">Menyiapkan room…</p>
       {/if}
+      {#if blocked}
+        <p class="blocked">
+          🚧 Ada HP yang menemukan room ini tapi tidak bisa tersambung. Jaringan ini kemungkinan memblokir koneksi antar perangkat
+          (sering terjadi di Wi-Fi kantor, kampus, atau publik). Nyalakan <b>hotspot</b> dari salah satu HP, lalu sambungkan laptop dan
+          semua HP ke hotspot itu.
+        </p>
+      {/if}
       <p class="tip">Laptop & HP perlu internet untuk tersambung. Paling cepat kalau semuanya memakai Wi-Fi yang sama.</p>
     </div>
 
@@ -672,6 +686,15 @@
   .error {
     color: var(--bad);
     font-weight: 500;
+  }
+
+  .blocked {
+    background: #fff4e0;
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 0.92rem;
+    text-align: left;
+    margin: 8px 0 0;
   }
 
   .side {

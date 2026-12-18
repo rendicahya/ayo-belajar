@@ -19,7 +19,7 @@
   let name = $state(saved.name ?? '');
   let avatar = $state(saved.avatar ?? AVATARS[Math.floor(Math.random() * AVATARS.length)]);
 
-  // form → connecting → playing (+ lost / notfound / network)
+  // form → connecting → playing (+ lost / notfound / blocked / network)
   let status = $state('form');
   let view = $state({ screen: 'lobby', stars: 0 });
   let link = null;
@@ -282,6 +282,10 @@
     {:else if status === 'notfound'}
       <div class="big-emoji">🔍</div>
       <p>Room <b>{code}</b> belum ditemukan. Pastikan halaman Main Bareng di laptop masih terbuka. Mencoba lagi…</p>
+    {:else if status === 'blocked'}
+      <div class="big-emoji">🚧</div>
+      <p>Room ketemu, tapi HP tidak bisa tersambung langsung ke laptop. Jaringan ini kemungkinan memblokir koneksi antar perangkat (sering terjadi di Wi-Fi kantor, kampus, atau publik).</p>
+      <p class="muted small">Coba nyalakan <b>hotspot</b> dari salah satu HP, lalu sambungkan laptop dan semua HP ke hotspot itu. Masih terus mencoba…</p>
     {:else if status === 'browser'}
       <div class="big-emoji">😕</div>
       <p>Browser ini belum mendukung Main Bareng. Coba buka dengan Chrome atau Safari terbaru.</p>
