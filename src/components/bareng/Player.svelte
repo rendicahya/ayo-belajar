@@ -1,5 +1,5 @@
 <script>
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { joinRoom, ClockSync, keepAwake, cleanCode, AVATARS } from '../../lib/bareng/net.js';
   import { play } from '../../lib/sound.js';
 
@@ -85,14 +85,22 @@
     const changed = d.screen !== prev.screen || d.round !== prev.round;
     view = d;
     if (!changed) {
-      if (d.screen === 'buzz') armBuzzer(d.openAt);
+      if (d.screen === 'buzz' || (d.screen === 'tilt' && d.picked === null)) armBuzzer(d.openAt);
       return;
     }
     pressed = false;
     picked = null;
     clearTimeout(readyTimer);
     ready = false;
-    if (d.screen === 'buzz') armBuzzer(d.openAt);
+    resetHold();
+    sentLean = 0;
+    if (d.screen === 'buzz' || d.screen === 'tilt') armBuzzer(d.openAt);
+    if (d.screen === 'treveal') {
+      if (d.mine) {
+        play('correct');
+        buzz([60, 60, 60]);
+      } else play('wrong');
+    }
     else if (d.screen === 'answer') buzz(120);
     else if (d.screen === 'reveal' && d.mine) {
       play('correct');
@@ -136,7 +144,106 @@
     link?.send({ t: 'answer', value, round: view.round });
   }
 
+  // ---------- Miring Pilih: sensor miring ----------
+  // needs: iPhone perlu izin dulu · on: sensor mengirim data · off: belum ada data (pakai ketukan)
+  let motion = $state(typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function' ? 'needs' : 'off');
+  let roll = $state(0); // derajat; positif = sisi kanan HP turun
+  let lean = $state(0); // -1 kiri · 0 tegak · 1 kanan
+  let hold = $state(0); // 0..1, lamanya HP ditahan miring sebelum pilihan dikunci
+  let sentLean = 0;
+  let holdStart = 0;
+  let holdFrame = 0;
+  const ENTER = 20;
+  const EXIT = 10;
+  const HOLD_MS = 650;
+
+  /**
+   * Sudut miring kiri/kanan terhadap layar, dari arah gravitasi. Rumus ini tetap benar
+   * baik HP dipegang tegak, agak rebah, maupun diletakkan mendatar.
+   */
+  function screenRoll(e) {
+    if (e.beta == null || e.gamma == null) return null;
+    const r = Math.PI / 180;
+    const gx = Math.sin(e.gamma * r) * Math.cos(e.beta * r); // gravitasi ke arah kanan HP
+    const gy = -Math.sin(e.beta * r); // gravitasi ke arah atas HP
+    const angle = screen.orientation?.angle ?? window.orientation ?? 0;
+    const g = angle === 90 ? gy : angle === 270 || angle === -90 ? -gy : angle === 180 ? -gx : gx;
+    return Math.asin(Math.max(-1, Math.min(1, g))) / r;
+  }
+
+  function onOrient(e) {
+    const t = screenRoll(e);
+    if (t == null) return;
+    motion = 'on';
+    roll = t;
+    let next = lean;
+    if (lean === 0) next = t <= -ENTER ? -1 : t >= ENTER ? 1 : 0;
+    else if (Math.abs(t) < EXIT || Math.sign(t) !== lean) next = 0;
+    if (next !== lean) setLean(next);
+  }
+
+  const canPick = () => view.screen === 'tilt' && ready && picked === null && view.picked === null;
+
+  function setLean(next) {
+    lean = next;
+    resetHold();
+    if (!canPick()) return;
+    if (next !== sentLean) {
+      sentLean = next;
+      link?.send({ t: 'lean', side: next });
+    }
+    if (next) {
+      play('tap');
+      buzz(15);
+      holdStart = performance.now();
+      const step = () => {
+        hold = Math.min(1, (performance.now() - holdStart) / HOLD_MS);
+        if (hold >= 1) choose(next === 1 ? 1 : 0);
+        else holdFrame = requestAnimationFrame(step);
+      };
+      holdFrame = requestAnimationFrame(step);
+    }
+  }
+
+  function resetHold() {
+    cancelAnimationFrame(holdFrame);
+    hold = 0;
+  }
+
+  /** Kunci pilihan: dari menahan HP miring, atau dari mengetuk salah satu sisi. */
+  function choose(side) {
+    resetHold();
+    if (!canPick()) {
+      if (view.screen === 'tilt' && !ready) play('tap');
+      return;
+    }
+    picked = side;
+    link?.send({ t: 'pick', side, round: view.round });
+    play('pop');
+    buzz([40, 40, 80]);
+  }
+
+  async function askMotion() {
+    try {
+      const res = await DeviceOrientationEvent.requestPermission();
+      motion = res === 'granted' ? 'off' : 'denied';
+    } catch {
+      motion = 'denied';
+    }
+  }
+
+  // sisi yang sedang dimiringkan ikut terkirim begitu jawaban boleh dipilih
+  $effect(() => {
+    if (ready && view.screen === 'tilt') untrack(() => setLean(lean));
+  });
+
+  onMount(() => {
+    window.addEventListener('deviceorientation', onOrient);
+    return () => window.removeEventListener('deviceorientation', onOrient);
+  });
+
   onDestroy(() => {
+    resetHold();
     link?.close();
     clearInterval(pinger);
     clearTimeout(readyTimer);
@@ -196,7 +303,25 @@
       <div class="big-emoji bob">{avatar}</div>
       <p><b>Kamu sudah masuk!</b></p>
       <p class="muted">Tunggu permainan dimulai dari laptop, ya.</p>
-      {#if view.delay}<p class="muted small">🐢 Tombolmu menyala {view.delay} detik lebih lambat.</p>{/if}
+      {#if view.game === 'miring'}
+        <div class="practice">
+          <p><b>📱 Miring Pilih</b></p>
+          <p class="muted small">Pegang HP, lalu miringkan ke kiri atau kanan untuk memilih.</p>
+          {#if motion === 'needs'}
+            <button class="btn small" style="--c:var(--grape)" onclick={askMotion}>Nyalakan sensor miring</button>
+          {:else if motion === 'on'}
+            <div class="tilt-demo">
+              <span class:on={lean === -1}>⬅️</span>
+              <span class="phone" style="transform: rotate({Math.max(-45, Math.min(45, roll))}deg)">📱</span>
+              <span class:on={lean === 1}>➡️</span>
+            </div>
+            <p class="muted small">Coba miringkan sekarang!</p>
+          {:else}
+            <p class="muted small">Sensor miring tidak tersedia, jadi cukup ketuk sisi kiri atau kanan.</p>
+          {/if}
+        </div>
+      {/if}
+      {#if view.delay}<p class="muted small">🐢 Pilihanmu menyala {view.delay} detik lebih lambat.</p>{/if}
       <button class="btn light small" onclick={leave}>Ganti nama</button>
     </div>
   {:else if view.screen === 'ready'}
@@ -211,6 +336,49 @@
         {#if pressed}⏳{:else if ready}🔔{:else}🤫{/if}
       </button>
       <p class="hint-text">{pressed ? 'Tunggu…' : ready ? 'Tekan!' : 'Dengarkan soalnya dulu…'}</p>
+    </div>
+  {:else if view.screen === 'tilt'}
+    {@const mine = picked ?? view.picked}
+    <div class="tilt" class:live={ready && mine === null}>
+      <p class="hint-text">
+        {mine !== null ? 'Sip! Tunggu yang lain…' : ready ? 'Miringkan HP ke pilihanmu!' : 'Dengarkan soalnya dulu…'}
+      </p>
+      <div class="halves">
+        {#each [0, 1] as side}
+          {@const leaning = mine === null && lean === (side ? 1 : -1)}
+          <button
+            class="half"
+            class:right={side === 1}
+            class:leaning
+            class:chosen={mine === side}
+            class:dim={mine !== null && mine !== side}
+            style="--p:{leaning ? hold : mine === side ? 1 : 0}"
+            onclick={() => choose(side)}
+          >
+            <span class="half-arrow">{side ? '➡️' : '⬅️'}</span>
+            <span class="half-label">{side ? 'Kanan' : 'Kiri'}</span>
+            {#if mine === side}<span class="check">✔</span>{/if}
+          </button>
+        {/each}
+      </div>
+      {#if motion === 'needs'}
+        <button class="btn small" style="--c:var(--grape)" onclick={askMotion}>Nyalakan sensor miring</button>
+      {:else if motion !== 'on'}
+        <p class="muted small center">Ketuk sisi kiri atau kanan.</p>
+      {:else if mine === null}
+        <p class="muted small center">Tahan miringnya sebentar sampai penuh.</p>
+      {/if}
+    </div>
+  {:else if view.screen === 'treveal'}
+    <div class="card msg-card" class:win={view.mine}>
+      {#if view.mine}
+        <div class="big-emoji pop">🌟</div>
+        <p class="yay">Benar! Kamu dapat bintang!</p>
+      {:else}
+        <div class="big-emoji">{view.picked === null ? '⏰' : '💡'}</div>
+        {#if view.picked === null}<p><b>Waktunya habis.</b></p>{/if}
+        <p>Jawabannya yang <b class="ans" style:color={view.answer ? 'var(--orange)' : 'var(--sky)'}>{view.answer ? 'kanan ➡️' : '⬅️ kiri'}</b></p>
+      {/if}
     </div>
   {:else if view.screen === 'answer'}
     <p class="turn-text">Giliranmu menjawab! 🎯</p>
@@ -495,6 +663,119 @@
 
   .choice.picked {
     outline: 6px solid var(--sun);
+  }
+
+  /* ---------- Miring Pilih ---------- */
+  .center {
+    text-align: center;
+  }
+
+  .practice {
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+    margin-top: 6px;
+    padding: 12px;
+    border-radius: 18px;
+    background: var(--bg);
+    width: 100%;
+  }
+
+  .tilt-demo {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 2.2rem;
+  }
+
+  .tilt-demo span {
+    opacity: 0.3;
+    transition: opacity 0.15s, transform 0.15s;
+  }
+
+  .tilt-demo span.on {
+    opacity: 1;
+    transform: scale(1.3);
+  }
+
+  .tilt-demo .phone {
+    opacity: 1;
+    font-size: 3.4rem;
+    transition: none;
+  }
+
+  .tilt {
+    display: grid;
+    gap: 14px;
+    justify-items: center;
+    max-width: 520px;
+    margin: 0 auto;
+  }
+
+  .halves {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    width: 100%;
+  }
+
+  .half {
+    --c: var(--sky);
+    position: relative;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 6px;
+    min-height: min(56vh, 420px);
+    border-radius: var(--radius);
+    border: 6px solid var(--c);
+    color: var(--ink);
+    /* isi warna naik dari bawah selama HP ditahan miring */
+    background: linear-gradient(to top, var(--c) calc(var(--p) * 100%), color-mix(in srgb, var(--c) 14%, var(--card)) calc(var(--p) * 100%));
+    opacity: 0.55;
+    transition:
+      opacity 0.2s,
+      transform 0.2s;
+    touch-action: manipulation;
+  }
+
+  .half.right {
+    --c: var(--orange);
+  }
+
+  .tilt.live .half {
+    opacity: 1;
+  }
+
+  .half.leaning {
+    transform: scale(1.04);
+  }
+
+  .half.chosen {
+    opacity: 1;
+    color: #fff;
+  }
+
+  .half.dim {
+    opacity: 0.25;
+  }
+
+  .half-arrow {
+    font-size: clamp(3.4rem, 18vw, 5rem);
+    line-height: 1;
+  }
+
+  .half-label {
+    font-size: 1.6rem;
+    font-weight: 700;
+  }
+
+  .check {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    font-size: 2rem;
+    animation: pop 0.3s ease-out;
   }
 
   @keyframes pulse {

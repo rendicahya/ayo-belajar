@@ -788,7 +788,7 @@ const COLORS = {
   kuning: '#ffb703',
   hijau: '#5aae22',
 };
-const CATEGORIES = {
+export const CATEGORIES = {
   hewan: { icon: '🐾', items: ['🐱', '🐶', '🐰', '🐸', '🐘', '🐵', '🦆', '🐢'] },
   buah: { icon: '🧺', items: ['🍎', '🍌', '🍇', '🍊', '🍉', '🍓', '🍍', '🥭'] },
   kendaraan: { icon: '🛣️', items: ['🚗', '🚌', '🚲', '🚂', '✈️', '🚀', '🚢', '🛵'] },

@@ -77,7 +77,7 @@
   <span class="big">🔔</span>
   <span>
     <b>Main Bareng</b>
-    <small>Kuis siapa cepat: soal di laptop, tombol di HP masing-masing</small>
+    <small>Soal di laptop, HP jadi bel atau dimiringkan untuk menjawab</small>
   </span>
   <span class="go" aria-hidden="true">▶</span>
 </a>
