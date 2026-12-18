@@ -73,6 +73,15 @@
   </a>
 </section>
 
+<a class="bareng" href="#/bareng">
+  <span class="big">🔔</span>
+  <span>
+    <b>Main Bareng</b>
+    <small>Kuis siapa cepat: soal di laptop, tombol di HP masing-masing</small>
+  </span>
+  <span class="go" aria-hidden="true">▶</span>
+</a>
+
 <div class="subjects" role="tablist" aria-label="Mata pelajaran">
   {#each SUBJECTS as s}
     <button
@@ -221,8 +230,40 @@
     animation: bob 1.6s ease-in-out infinite;
   }
 
-  .album:active {
+  .album:active,
+  .bareng:active {
     transform: scale(0.98);
+  }
+
+  .bareng {
+    --c: var(--coral);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    background: var(--card);
+    box-shadow: var(--shadow);
+    border: 3px dashed var(--c);
+    line-height: 1.2;
+  }
+
+  .bareng > span:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .bareng small {
+    display: block;
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-top: 2px;
+  }
+
+  .bareng .big {
+    font-size: 2.2rem;
+    line-height: 1;
   }
 
   .subjects {

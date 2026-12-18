@@ -24,6 +24,8 @@
     const [modeId, levelNo] = hash.replace(/^#\/?/, '').split('/');
     if (modeId === 'stiker') return { page: 'stickers', back: '#/', title: 'Album Stiker', icon: '📒' };
     if (modeId === 'kanvas') return { page: 'canvas', back: '#/', title: 'Kanvas Bebas', icon: '🖌️' };
+    if (modeId === 'bareng') return { page: 'host', back: '#/', title: 'Main Bareng', icon: '🔔' };
+    if (modeId === 'ikut') return { page: 'player', back: '#/', title: 'Main Bareng', icon: '🔔', code: levelNo ?? '' };
     const mode = MODES[modeId];
     if (!mode) return { page: 'home' };
     const levelIndex = Number(levelNo) - 1;
@@ -95,6 +97,11 @@
         <StickerAlbum />
       {:else if route.page === 'canvas'}
         <CanvasPage />
+      {:else if route.page === 'host'}
+        <!-- dimuat terpisah: PeerJS & QR tidak ikut membebani halaman lain -->
+        {#await import('./components/bareng/Host.svelte') then m}<m.default />{/await}
+      {:else if route.page === 'player'}
+        {#await import('./components/bareng/Player.svelte') then m}<m.default code={route.code} />{/await}
       {:else if route.page === 'levels'}
         <LevelSelect mode={route.mode} />
       {:else}
